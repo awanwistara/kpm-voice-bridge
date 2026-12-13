@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Note RHK – Monitoring Bansos KPM</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,Arial}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1728;color:#edf5fb;display:grid;place-items:center;padding:20px}.panel{width:min(520px,100%);background:#13243a;border:1px solid #31506a;border-radius:20px;padding:26px;box-shadow:0 20px 60px #0006}h1{font-size:22px;margin:0 0 8px}.muted{color:#a8bdcf;font-size:14px;line-height:1.55}.status{margin:18px 0;padding:12px;border-radius:12px;background:#0b1b2d;color:#9fe7d7;font-size:14px;min-height:46px}.actions{display:flex;gap:10px;flex-wrap:wrap}button{border:0;border-radius:11px;padding:13px 17px;font-weight:750;cursor:pointer;font-size:14px}#start{background:#0d9488;color:white}#stop{background:#344b63;color:white}button:disabled{opacity:.45;cursor:not-allowed}.timer{font-variant-numeric:tabular-nums;font-size:24px;font-weight:800;margin:12px 0}audio{width:100%;margin-top:14px}small{display:block;color:#9fb4c9;margin-top:18px;line-height:1.5}.tag{display:inline-block;background:#164e4a;color:#99f6e4;padding:5px 9px;border-radius:999px;font-size:11px;font-weight:800;margin-bottom:12px}
+</style></head>
+<body><main class="panel">
+<span class="tag">VOICE NOTE RHK v12.6</span><h1>Perekam Suara Kegiatan</h1>
+<p class="muted">Rekam uraian kegiatan dalam Bahasa Indonesia. Setelah selesai, audio akan dikirim kembali ke aplikasi Monitoring Bansos KPM untuk ditranskripsikan.</p>
+<div id="status" class="status" role="status">Menunggu koneksi dari aplikasi utama…</div>
+<div id="timer" class="timer">00:00</div>
+<div class="actions"><button id="start" disabled>🎙️ Mulai Rekam</button><button id="stop" disabled>⏹ Selesai & Kirim</button></div>
+<audio id="playback" controls hidden></audio>
+<small>Pastikan browser menggunakan HTTPS dan izinkan akses mikrofon. Durasi maksimal satu rekaman: 60 detik. Audio hanya dikirim ke aplikasi utama untuk transkripsi.</small>
+</main>
+<script>
+(()=>{
+ const statusEl=document.getElementById('status'),startBtn=document.getElementById('start'),stopBtn=document.getElementById('stop'),timerEl=document.getElementById('timer'),playback=document.getElementById('playback');
+ let nonce='',parentOrigin='*',stream=null,recorder=null,chunks=[],startedAt=0,tick=null,finished=false;
+ const setStatus=(s,bad=false)=>{statusEl.textContent=s;statusEl.style.color=bad?'#fca5a5':'#99f6e4'};
+ const fmt=n=>String(n).padStart(2,'0');
+ function stopTimer(){if(tick)clearInterval(tick);tick=null}
+ function closeTracks(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+ function sendToParent(data){if(!window.opener||window.opener.closed)throw new Error('Jendela aplikasi utama tidak ditemukan. Tutup halaman ini dan buka kembali dari tombol Uraian Kegiatan.');window.opener.postMessage(data,'*')}
+ function init(){const p=new URLSearchParams(location.search);nonce=p.get('n')||'';if(!nonce){setStatus('Token sesi tidak ditemukan. Buka halaman ini dari aplikasi utama.',true);return}
+  try{sendToParent({type:'KPM_VOICE_BRIDGE_READY',nonce});startBtn.disabled=false;setStatus('Terhubung. Tekan Mulai Rekam dan izinkan mikrofon.')}catch(e){setStatus(e.message,true)} }
+ startBtn.addEventListener('click',async()=>{try{
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Browser tidak mendukung akses mikrofon. Gunakan Chrome terbaru melalui HTTPS.');
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t))||'';
+  recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);chunks=[];finished=false;
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  recorder.onerror=e=>{setStatus('Kesalahan perekaman: '+(e.error?.message||'tidak diketahui'),true);closeTracks();stopTimer();};
+  recorder.onstop=async()=>{stopTimer();closeTracks();if(finished)return;finished=true;const blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'});if(!blob.size){setStatus('Audio kosong. Silakan rekam ulang.',true);startBtn.disabled=false;return}playback.src=URL.createObjectURL(blob);playback.hidden=false;setStatus('Mengirim audio ke aplikasi utama…');try{const dataUrl=await new Promise((resolve,reject)=>{const fr=new FileReader();fr.onload=()=>resolve(String(fr.result).split(',')[1]||'');fr.onerror=reject;fr.readAsDataURL(blob)});sendToParent({type:'KPM_VOICE_AUDIO',nonce,mimeType:blob.type||'audio/webm',base64:dataUrl});setStatus('Audio terkirim. Tunggu hasil transkripsi di aplikasi utama.');startBtn.disabled=false;stopBtn.disabled=true;}catch(e){setStatus(e.message,true);startBtn.disabled=false;stopBtn.disabled=true}}
+  recorder.start(500);startedAt=Date.now();startBtn.disabled=true;stopBtn.disabled=false;setStatus('Merekam… berbicaralah dengan jelas.');tick=setInterval(()=>{const sec=Math.floor((Date.now()-startedAt)/1000);timerEl.textContent=fmt(Math.floor(sec/60))+':'+fmt(sec%60);if(sec>=60){setStatus('Batas 60 detik tercapai. Audio akan dikirim.');stopRecording()}},250);
+ }catch(e){setStatus('Tidak dapat mengakses mikrofon: '+(e.message||e),true);closeTracks()}});
+ function stopRecording(){if(recorder&&recorder.state!=='inactive')recorder.stop();stopBtn.disabled=true;}
+ stopBtn.addEventListener('click',stopRecording);
+ window.addEventListener('beforeunload',()=>{stopTimer();closeTracks()});init();
+})();
+</script></body></html>
